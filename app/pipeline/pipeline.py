@@ -245,6 +245,7 @@ class PipelineContext:
     plan: ProductionPlan | None = None
     research: Any = None
     script: Any = None
+    asset_package: Any = None
     downloaded_assets: list[Any] = field(default_factory=list)
     selected_clips: list[Any] = field(default_factory=list)
     subtitles: Any = None
@@ -346,6 +347,7 @@ class PipelineContext:
             "plan": self.plan.to_dict() if self.plan is not None else None,
             "research": _safe(self.research),
             "script": _safe(self.script),
+            "asset_package": _safe(self.asset_package),
             "downloaded_assets": [_safe(a) for a in self.downloaded_assets],
             "selected_clips": [_safe(c) for c in self.selected_clips],
             "subtitles": _safe(self.subtitles),
