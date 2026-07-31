@@ -1,5 +1,12 @@
 """
 ytbot/cut_clips.py
+
+DEPRECATED: This legacy script is no longer invoked by the production HTTP
+pipeline. It remains in the repo for backwards-compatible CLI use and as
+the data source the modular ``app.agents.planner.Planner`` may consult in
+the future. Do not call from ``app/main.py``. See ``app/main.py`` for the
+new modular execution path.
+
 Cuts source_video.mp4 into individual 9:16 clips using timestamps from scenes.json.
 Re-encodes each clip (no keyframe misalignment), scales to 1080×1920, keeps audio.
 """

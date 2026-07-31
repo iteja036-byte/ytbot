@@ -1,0 +1,120 @@
+{
+  "schema_version": "1.0.0",
+  "plan_id": "plan_20260729T133312_685113",
+  "created_at": "2026-07-29T13:33:12.685133+00:00",
+  "source_prompt": "hello world topic",
+  "topic": "A simple introduction to the world of technology and innovation.",
+  "objective": "Educate and engage a young audience with a broad interest in technology and innovation.",
+  "target_audience": "Young adults aged 18-30 with a general interest in technology and innovation.",
+  "platform": "youtube_shorts",
+  "language": "en",
+  "duration_sec": 120,
+  "content_style": "educational",
+  "emotional_tone": "inspirational",
+  "hook": {
+    "technique": "question",
+    "opening_line": "What happens when technology meets innovation?",
+    "visual_hook": "A split-screen image of a smartphone and a futuristic cityscape"
+  },
+  "storytelling": {
+    "framework": "3-act",
+    "act_breakdown": [
+      "Introduction to the world of technology and innovation",
+      "Exploring the implications of technology on society",
+      "Conclusion and call to action"
+    ],
+    "climax_moment": "The intersection of technology and innovation",
+    "payoff": "A brighter future through technological innovation"
+  },
+  "cta": {
+    "primary_cta": "subscribe",
+    "placement": "end-card",
+    "wording": "Subscribe to our channel for more educational content on technology and innovation!",
+    "secondary_cta": "visit site"
+  },
+  "visual_style": "talking-head",
+  "editing_style": "fast-cut",
+  "pacing": "moderate",
+  "search_keywords": [
+    "technology",
+    "innovation",
+    "education",
+    "youth",
+    "future",
+    "society",
+    "impact"
+  ],
+  "hashtags": [
+    "techinnovation",
+    "educateyouth",
+    "futureproof",
+    "impactful",
+    "societalchange",
+    "technologicaladvancements"
+  ],
+  "music_style": "upbeat electronic",
+  "thumbnail_concept": "A split-screen image of a smartphone and a futuristic cityscape with a bold, blue background",
+  "success_metrics": {
+    "target_retention_pct": 80.0,
+    "target_ctr_pct": 15.0,
+    "target_watch_time_sec": 600.0,
+    "primary_kpi": "retention",
+    "secondary_kpis": [
+      "ctr",
+      "watch_time"
+    ]
+  },
+  "downstream": {
+    "script": {
+      "language": "en",
+      "format": "youtube_shorts",
+      "tone": "inspirational",
+      "style": "fast-cut"
+    },
+    "storyboard": {
+      "format": "youtube_shorts",
+      "frame_rate": 24,
+      "resolution": "1080p"
+    },
+    "asset_finder": {
+      "keywords": [
+        "smartphone",
+        "futuristic cityscape",
+        "blue background"
+      ],
+      "image_search": true,
+      "video_search": true
+    },
+    "editor": {
+      "format": "youtube_shorts",
+      "frame_rate": 24,
+      "resolution": "1080p"
+    },
+    "reviewer": {
+      "tone": "inspirational",
+      "style": "fast-cut"
+    },
+    "research": {
+      "topics": [
+        "technology",
+        "innovation",
+        "education",
+        "youth",
+        "future",
+        "society",
+        "impact"
+      ],
+      "keywords": [
+        "techinnovation",
+        "educateyouth",
+        "futureproof",
+        "impactful",
+        "societalchange",
+        "technologicaladvancements"
+      ]
+    }
+  },
+  "provider": "default",
+  "model": "default",
+  "generation_ms": 7992
+}

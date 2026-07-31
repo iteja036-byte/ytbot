@@ -1,0 +1,13 @@
+from __future__ import annotations
+
+from typing import Protocol, runtime_checkable
+
+from app.identity.models import CompanionIdentity
+
+
+@runtime_checkable
+class IdentityRepository(Protocol):
+    async def get(self, identity_id: str) -> CompanionIdentity | None: ...
+    async def save(self, identity: CompanionIdentity) -> None: ...
+    async def delete(self, identity_id: str) -> None: ...
+    async def list_all(self) -> list[CompanionIdentity]: ...

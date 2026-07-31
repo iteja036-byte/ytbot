@@ -18,3 +18,8 @@ google-auth-oauthlib>=1.0.0
 # Image processing (used in select_clips fallback)
 Pillow>=10.0.0
 
+# Real-time networking
+websockets>=16.0
+fastapi>=0.115.0
+uvicorn>=0.30.0
+

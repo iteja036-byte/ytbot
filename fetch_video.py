@@ -1,5 +1,12 @@
 """
 ytbot v2 — fetch_video.py
+
+DEPRECATED: This legacy script is no longer invoked by the production HTTP
+pipeline. It remains in the repo for backwards-compatible CLI use and as
+the data source the modular ``app.agents.planner.Planner`` may consult in
+the future. Do not call from ``app/main.py``. See ``app/main.py`` for the
+new modular execution path.
+
 Downloads source video from YouTube.
 
 Improvements over v1:

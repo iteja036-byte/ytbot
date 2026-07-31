@@ -1,5 +1,12 @@
 """
 ytbot/select_clips.py
+
+DEPRECATED: This legacy script is no longer invoked by the production HTTP
+pipeline. It remains in the repo for backwards-compatible CLI use and as
+the data source the modular ``app.agents.planner.Planner`` may consult in
+the future. Do not call from ``app/main.py``. See ``app/main.py`` for the
+new modular execution path.
+
 Scores each clip for visual quality (brightness variance + edge density)
 and selects the best ones for the reel.
 

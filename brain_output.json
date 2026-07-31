@@ -1,21 +1,82 @@
 {
-  "caption": "missing someone who doesn't miss you back hurts different 💔",
-  "emotion": "missing-you",
-  "viral_score": 10.56,
-  "hashtags": [
-    "#heartbreak",
-    "#sadanime",
-    "#animeedit",
-    "#fyp",
-    "#viral",
-    "#sadvibes",
-    "#animelove"
+  "title": "Ironman's Reckoning",
+  "logline": "Tony Stark faces off against his most formidable foe yet: the Doombots.",
+  "mood": "action_spectacle",
+  "total_duration_seconds": 80,
+  "prompt": "ironman killed drdoom",
+  "shots": [
+    {
+      "shot_id": 1,
+      "scene_title": "Establishing the Doombots",
+      "duration_seconds": 6,
+      "shot_type": "establishing_wide",
+      "visual_prompt": "Aerial drone, telephoto lens, harsh metallic lighting, industrial gray color palette. The Doombots march across the sky, their armored shells glinting in the sunlight. Beneath them, the twisted landscape of the Doombot's undercity stretches out like a mechanical graveyard.",
+      "voiceover": "The Doombot army descends upon Stark Industries.",
+      "sound_design": "Atmospheric hum of engines, ambient rumble of machinery, distant screeching of metal on metal. A low-pitched, ominous music plays in the background.",
+      "character_action": "",
+      "lighting": "Harsh",
+      "camera": "Aerial drone"
+    },
+    {
+      "shot_id": 2,
+      "scene_title": "Ironman's Response",
+      "duration_seconds": 4,
+      "shot_type": "aerial_drone",
+      "visual_prompt": "Tracking dolly, wide-angle lens, warm golden lighting, metallic silver color palette. Ironman soars through the clouds, his repulsor jets blazing as he heads towards the Doombot threat.",
+      "voiceover": "Ironman responds to the Doombot threat.",
+      "sound_design": "Hum of repulsor jets, background chatter of communication between Ironman and Pepper.",
+      "character_action": "Tony Stark conjures up a backup plan to take down the Doombots.",
+      "lighting": "Warm",
+      "camera": "Aerial drone"
+    },
+    {
+      "shot_id": 3,
+      "scene_title": "Doombots Close Up",
+      "duration_seconds": 3,
+      "shot_type": "close_up",
+      "visual_prompt": "Macro lens, harsh metallic lighting, industrial gray color palette. A Doombot's armored shell comes into focus, its mechanical arms flexing as it readies for battle.",
+      "voiceover": "The Doombots are relentless.",
+      "sound_design": "Clicking and whirring sounds from the Doombot's mechanical limbs.",
+      "character_action": "",
+      "lighting": "Harsh",
+      "camera": "Macro lens"
+    },
+    {
+      "shot_id": 4,
+      "scene_title": "Ironman Engages Doombots",
+      "duration_seconds": 5,
+      "shot_type": "tracking_dolly",
+      "visual_prompt": "Wide-angle lens, dramatic lighting, metallic silver color palette. Ironman charges into battle, unleashing a barrage of repulsor blasts against the Doombots.",
+      "voiceover": "Ironman unleashes his full fury against the Doombot army.",
+      "sound_design": "Explosive repulsor blasts, piercing whine of Ironman's suit.",
+      "character_action": "Tony Stark piloting the Ironman suit, Repulsor technology deployed.",
+      "lighting": "Dramatic",
+      "camera": "Tracking dolly"
+    },
+    {
+      "shot_id": 5,
+      "scene_title": "Crash Zoom on Doombot",
+      "duration_seconds": 2,
+      "shot_type": "crash_zoom",
+      "visual_prompt": "Macro lens, dark and gritty lighting, industrial gray color palette. A Doombot's mechanical body is torn apart by Ironman's repulsor blasts, its limbs flailing wildly as it implodes.",
+      "voiceover": "The Doombots are no match for Ironman.",
+      "sound_design": "Piercing screech of metal on metal, crushing sounds of Doombot's destruction.",
+      "character_action": "",
+      "lighting": "Dark",
+      "camera": "Macro lens"
+    },
+    {
+      "shot_id": 6,
+      "scene_title": "Ironman Standoff",
+      "duration_seconds": 8,
+      "shot_type": "low_angle_hero",
+      "visual_prompt": "Wide-angle lens, intense lighting, metallic silver color palette. Ironman stands victorious, his suit battered but still operational. The Doombot undercity stretches out behind him, a twisted landscape of destruction.",
+      "voiceover": "Ironman stands alone, victorious but scarred.",
+      "sound_design": "Echoey sound of repulsor blasts fading into the distance, distant rumble of Doombot undercity.",
+      "character_action": "Tony Stark, Ironman suit, surveying the damage.",
+      "lighting": "Intense",
+      "camera": "Low-angle hero"
+    }
   ],
-  "mood": "sad",
-  "hashtag_str": "#heartbreak #sadanime #animeedit #fyp #viral #sadvibes #animelove",
-  "thought": "self-evaluated 23 candidates, score 10.0/10",
-  "ai_powered": false,
-  "billion": true,
-  "eval_score": 10.0,
-  "issues_found": 7
+  "_generated_by": "llm"
 }

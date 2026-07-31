@@ -9,3 +9,19 @@ _tmp_thumbs/
 *.jpg
 *.png
 .env
+
+# runtime / generated artifacts
+logs/
+*.log
+jobs.db
+data/memory/
+workspace/exec_*/
+workspace/exec_*.srt
+workspace/assets/
+workspace/.checkpoints/
+workspace/identities.db
+
+# frontend build output
+app/ui/node_modules/
+app/ui/dist/
+app/ui/tsconfig.tsbuildinfo

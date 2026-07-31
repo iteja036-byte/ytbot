@@ -674,18 +674,16 @@ class JobManager:
 
     def start_job(self, job_id: str) -> Job:
         """Start a job. If the job is not yet queued, this also enqueues
-        and dequeues it. If it is in flight, this is a no-op state
-        touch.
+        it. The caller is responsible for removing the job from the
+        queue before calling this method.
+
+        Duplicate-call protection: if the job is already ``RUNNING``,
+        the state-machine rejects the transition and raises
+        :class:`InvalidJobStateError`.
         """
         job = self._require_job(job_id)
         if job.status == JobStatus.CREATED:
             job = self.enqueue_job(job_id)
-        if job.status == JobStatus.QUEUED:
-            # Pull from the queue so the queue size stays accurate.
-            dequeued = self._queue.dequeue()
-            if dequeued is not None and dequeued.id != job_id:
-                # Re-queue the unrelated job and proceed.
-                self._queue.enqueue(dequeued)
         job = self._transition(job, JobStatus.RUNNING, set_started_at=True)
         self._store.save(job)
         self._bump_metric("in_flight", +1)
