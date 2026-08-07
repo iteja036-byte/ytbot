@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Literal
@@ -47,6 +47,7 @@ class VideoPhase(str, Enum):
     DOWNLOADING = "downloading"
     COMPLETE = "complete"
     FAILED = "failed"
+    PLANNED = "planned"
 
 
 @dataclass(frozen=True, slots=True)
@@ -278,21 +279,35 @@ def create_scene(
     )
 
 
+def scene_to_payload(scene: SceneContract) -> dict[str, Any]:
+    """Serialize a ``SceneContract`` into a typed event payload.
+
+    Keys mirror the frontend ``SceneContractData`` shape (snake_case) so
+    consumers can rebuild per-scene state from ``SCENE_PROGRESS`` event
+    metadata without parsing free-text messages.
+    """
+    return {
+        "scene_id": scene.scene_id,
+        "job_id": scene.job_id,
+        "prompt": scene.prompt,
+        "visual_prompt": scene.visual_prompt,
+        "voiceover": scene.voiceover,
+        "sound_design": scene.sound_design,
+        "status": scene.status.value,
+        "started_at": scene.started_at,
+        "completed_at": scene.completed_at,
+        "output_path": scene.output_path,
+    }
+
+
 def scene_started(scene: SceneContract) -> SceneContract:
-    return SceneContract(
-        scene_id=scene.scene_id,
-        job_id=scene.job_id,
-        prompt=scene.prompt,
-        visual_prompt=scene.visual_prompt,
-        voiceover=scene.voiceover,
-        sound_design=scene.sound_design,
+    """Mark a scene as GENERATING, preserving all existing fields."""
+    return replace(
+        scene,
         status=SceneStatus.GENERATING,
         started_at=datetime.now(timezone.utc).isoformat(),
         completed_at=None,
         output_path=None,
-        optimized_prompt=scene.optimized_prompt,
-        negative_prompt=scene.negative_prompt,
-        provider_hint=scene.provider_hint,
     )
 
 
@@ -301,36 +316,20 @@ def scene_completed(
     *,
     output_path: str | None = None,
 ) -> SceneContract:
-    return SceneContract(
-        scene_id=scene.scene_id,
-        job_id=scene.job_id,
-        prompt=scene.prompt,
-        visual_prompt=scene.visual_prompt,
-        voiceover=scene.voiceover,
-        sound_design=scene.sound_design,
+    """Mark a scene as COMPLETE, preserving all existing fields."""
+    return replace(
+        scene,
         status=SceneStatus.COMPLETE,
-        started_at=scene.started_at,
         completed_at=datetime.now(timezone.utc).isoformat(),
         output_path=output_path,
-        optimized_prompt=scene.optimized_prompt,
-        negative_prompt=scene.negative_prompt,
-        provider_hint=scene.provider_hint,
     )
 
 
 def scene_failed(scene: SceneContract) -> SceneContract:
-    return SceneContract(
-        scene_id=scene.scene_id,
-        job_id=scene.job_id,
-        prompt=scene.prompt,
-        visual_prompt=scene.visual_prompt,
-        voiceover=scene.voiceover,
-        sound_design=scene.sound_design,
+    """Mark a scene as FAILED, preserving all existing fields."""
+    return replace(
+        scene,
         status=SceneStatus.FAILED,
-        started_at=scene.started_at,
         completed_at=datetime.now(timezone.utc).isoformat(),
         output_path=None,
-        optimized_prompt=scene.optimized_prompt,
-        negative_prompt=scene.negative_prompt,
-        provider_hint=scene.provider_hint,
     )

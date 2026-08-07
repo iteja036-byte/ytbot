@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Any
 
 from app.brain.ai_client import AIClient, GenerationRequest
-from app.pipeline.pipeline import PipelineContext
+from app.pipeline.pipeline import PipelineContext, write_silent_mp3
 from app.pipeline.types import MetadataResult
 
 _LOG = logging.getLogger("app.providers.adapters")
@@ -97,8 +97,10 @@ class FFmpegRenderAdapter:
             if r.returncode != 0:
                 _LOG.warning("ffmpeg stderr=%s", r.stderr[:500])
         except FileNotFoundError:
-            _LOG.warning("ffmpeg not found, creating placeholder video")
-            Path(output).write_text("")
+            raise FileNotFoundError(
+                f"ffmpeg not found at {self._ffmpeg}; "
+                "video compilation requires ffmpeg to be installed"
+            )
         except subprocess.TimeoutExpired:
             _LOG.warning("ffmpeg timed out after %ds", self._timeout)
 
@@ -364,8 +366,7 @@ class TTSAdapter:
         except Exception as exc:
             _LOG.warning("gTTS failed error=%s", exc)
 
-        Path(output_path).write_text("")
-        return output_path
+        return write_silent_mp3(output_path)
 
 
 class ConsoleNotificationAdapter:

@@ -73,11 +73,14 @@ export class PipelineClient {
     const url = `${this.baseUrl}/api/pipeline/${executionId}/stream`;
     const eventSource = new EventSource(url);
 
+    let done = false;
+
     eventSource.onmessage = (msg) => {
       try {
         const event: PipelineEvent = JSON.parse(msg.data);
         onEvent(event);
         if (event.event_type === 'pipeline.completed' || event.event_type === 'pipeline.failed') {
+          done = true;
           eventSource.close();
           onComplete();
         }
@@ -87,8 +90,9 @@ export class PipelineClient {
     };
 
     eventSource.onerror = () => {
-      onError(new Error('Connection to pipeline stream lost'));
       eventSource.close();
+      if (done) return;
+      onError(new Error('Connection to pipeline stream lost'));
       onComplete();
     };
 

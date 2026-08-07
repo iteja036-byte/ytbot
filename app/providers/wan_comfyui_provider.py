@@ -139,13 +139,12 @@ class WanComfyUIProvider(VideoProviderInterface):
             default_model=self._default_model,
         )
         payload = {"prompt": workflow}
-        _LOG.info(
-            "generate_scene scene=%s model=%s seed=%s steps=%s",
-            request.scene_id,
-            request.model or self._default_model,
-            request.seed,
-            request.inference_steps,
-        )
+        
+        # Log the exact JSON request being sent
+        import json
+        request_json = json.dumps(payload, indent=2)
+        _LOG.info(f"WAN_COMFYUI_REQUEST: {request_json}")
+        print(f"WAN_COMFYUI_REQUEST: {request_json}")  # Also print to stdout as requested
 
         try:
             resp = await self._http().post(
@@ -156,6 +155,14 @@ class WanComfyUIProvider(VideoProviderInterface):
             raise VideoProviderError(
                 f"ComfyUI connection error for {request.scene_id}: {exc}"
             ) from exc
+
+        # Log the HTTP response
+        response_status = resp.status_code
+        response_text = resp.text
+        _LOG.info(f"WAN_COMFYUI_RESPONSE_STATUS: {response_status}")
+        _LOG.info(f"WAN_COMFYUI_RESPONSE_BODY: {response_text}")
+        print(f"WAN_COMFYUI_RESPONSE_STATUS: {response_status}")  # Also print to stdout
+        print(f"WAN_COMFYUI_RESPONSE_BODY: {response_text}")   # Also print to stdout
 
         self._raise_for_error(resp, context="submit")
 
@@ -235,9 +242,14 @@ class WanComfyUIProvider(VideoProviderInterface):
         handle: VideoJobHandle,
         destination: str = "",
     ) -> str:
-        resp = await self._http().get(
-            f"{self._base_url}/history/{handle.job_id}",
-        )
+        try:
+            resp = await self._http().get(
+                f"{self._base_url}/history/{handle.job_id}",
+            )
+        except httpx.RequestError as exc:
+            raise VideoProviderError(
+                f"ComfyUI connection error while downloading {handle.job_id}: {exc}"
+            ) from exc
         self._raise_for_error(resp, context="download")
         history = resp.json()
 
@@ -280,12 +292,16 @@ class WanComfyUIProvider(VideoProviderInterface):
             with open(local_path, "wb") as f:
                 f.write(dl_resp.content)
         except httpx.HTTPStatusError as exc:
-            _LOG.warning(
-                "view_download_failed job=%s status=%s trying_local_fallback",
-                handle.job_id,
-                exc.response.status_code,
-            )
-            self._fallback_local_copy(filename, subfolder, file_type, local_path)
+            # No silent fallback - surface the exact failure
+            raise ProviderGenerationError(
+                f"ComfyUI /view download failed for {filename}: "
+                f"HTTP {exc.response.status_code} - {exc.response.text[:200]}"
+            ) from exc
+        except httpx.RequestError as exc:
+            # No silent fallback - surface the exact failure
+            raise VideoProviderError(
+                f"ComfyUI /view unreachable while downloading {filename}: {exc}"
+            ) from exc
 
         return local_path
 

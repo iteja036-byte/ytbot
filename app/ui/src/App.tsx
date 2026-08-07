@@ -1,6 +1,3 @@
-import Background3D from './components/background/Background3D';
-import AppShell from './components/layout/AppShell';
-import PipelineVisualizer from './components/pipeline/PipelineVisualizer';
 import Guardian from './components/guardian/Guardian';
 import PromptInput from './components/input/PromptInput';
 import CompletionSequence from './components/effects/CompletionSequence';
@@ -12,19 +9,10 @@ interface AppProps {
 
 export default function App({ identityClient }: AppProps) {
   return (
-    <>
-      <Background3D />
-
-      <div className="scan-line" />
-      <div className="grain" />
-
-      <AppShell
-        pipeline={<PipelineVisualizer />}
-        guardian={<Guardian identityClient={identityClient} />}
-        input={<PromptInput />}
-      />
-
+    <div className="app-shell bg-black text-white min-h-screen w-screen overflow-hidden">
+      <Guardian />
+      <PromptInput />
       <CompletionSequence />
-    </>
+    </div>
   );
 }

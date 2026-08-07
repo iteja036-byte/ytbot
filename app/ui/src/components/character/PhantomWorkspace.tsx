@@ -6,12 +6,15 @@
  * exclusively by live Zustand pipeline store selectors.
  */
 
-import { useRef, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Stars } from '@react-three/drei';
 import * as THREE from 'three';
 import { usePipelineStore } from '../../core/store';
 import { useCharacterAssetStore } from '../../core/character-asset-store';
+import { usePresence, type PresenceData } from '../../core/use-presence';
+import { useVisualIntent } from '../../core/use-visual-intent';
+import AmbientWorkspace from '../effects/AmbientWorkspace';
 import { lerp } from '../../lib/utils';
 import QuantumParticles from './QuantumParticles';
 
@@ -39,7 +42,11 @@ const STAGE_COLORS: Record<string, string> = {
 // SceneEnvironment — inner component inside <Canvas>
 // ---------------------------------------------------------------------------
 
-function SceneEnvironment() {
+function SceneEnvironment({
+  currentPresence,
+}: {
+  currentPresence: PresenceData | null;
+}) {
   const { scene } = useThree();
 
   // ── Pipeline state selectors ────────────────────────────────────────
@@ -47,6 +54,8 @@ function SceneEnvironment() {
   const currentStage = usePipelineStore((s) => s.currentStage);
   const completedStages = usePipelineStore((s) => s.completedStages);
   const guardianMood = usePipelineStore((s) => s.guardianMood);
+
+  const visualManifest = useVisualIntent(currentPresence ?? null);
 
   // ── Character asset state ───────────────────────────────────────────
   const meshUrl = useCharacterAssetStore((s) => s.meshUrl);
@@ -69,7 +78,7 @@ function SceneEnvironment() {
   });
 
   // ── Scene background ────────────────────────────────────────────────
-  useMemo(() => {
+  useEffect(() => {
     scene.background = new THREE.Color('#000000');
     scene.fog = new THREE.FogExp2('#000000', 0.035);
   }, [scene]);
@@ -186,6 +195,9 @@ function SceneEnvironment() {
         />
       </group>
 
+      {/* ── Visual intent ambient workspace ───────────────────────── */}
+      <AmbientWorkspace manifest={visualManifest} presence={currentPresence} />
+
       {/* ── State-driven particle field ───────────────────────────── */}
       <QuantumParticles />
 
@@ -257,95 +269,101 @@ function StageDispatchedFX({
   const isResearch = stage === 'research';
   const isScript = stage === 'script';
   const isRendering = stage === 'video_generation';
-
-  // Blueprint wireframes for research stage
-  const researchMeshes = useMemo(() => {
-    if (!isResearch) return null;
-    return Array.from({ length: 6 }, (_, i) => ({
-      angle: (i / 6) * Math.PI * 2,
-      radius: 0.8 + Math.random() * 0.3,
-      height: 0.3 + Math.random() * 0.2,
-    }));
-  }, [isResearch]);
-
-  // Floating parchment positions for script stage
-  const scriptMeshes = useMemo(() => {
-    if (!isScript) return null;
-    return Array.from({ length: 5 }, (_, i) => ({
-      x: (i - 2) * 0.25,
-      y: 0.2 + Math.random() * 0.2,
-      z: -0.3 + Math.random() * 0.6,
-      rot: (Math.random() - 0.5) * 0.3,
-    }));
-  }, [isScript]);
-
-  // Emissive engine glow rings for rendering stage
-  const renderEngines = useMemo(() => {
-    if (!isRendering) return null;
-    return Array.from({ length: 3 }, (_, i) => ({
-      radius: 0.3 + i * 0.15,
-      yOffset: (i - 1) * 0.12,
-    }));
-  }, [isRendering]);
+  const isUpload = stage === 'upload';
 
   return (
     <group ref={fxRef}>
-      {/* Research: blueprint wireframes */}
-      {isResearch && researchMeshes?.map((d, i) => (
-        <mesh
-          key={`research-${i}`}
-          position={[
-            Math.cos(d.angle) * d.radius,
-            Math.sin(d.angle) * 0.1,
-            Math.sin(d.angle) * d.radius,
-          ]}
-          rotation={[Math.random(), Math.random(), Math.random()]}
-        >
-          <boxGeometry args={[0.08, d.height, 0.04]} />
-          <meshBasicMaterial
-            color="#7c3aed"
-            wireframe
-            transparent
-            opacity={0}
-          />
-        </mesh>
-      ))}
+      {isResearch && (
+        <group>
+          <mesh position={[0, 0.2, -1]} rotation={[Math.PI / 2, 0, 0]}>
+            <circleGeometry args={[0.9, 64]} />
+            <meshStandardMaterial
+              color="#7c3aed"
+              transparent
+              opacity={0.06}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <mesh position={[0, 0.2, -1]} rotation={[Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.5, 0.65, 64]} />
+            <meshBasicMaterial
+              color="#7c3aed"
+              transparent
+              opacity={0.12}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        </group>
+      )}
 
-      {/* Script: floating parchment sheets */}
-      {isScript && scriptMeshes?.map((d, i) => (
-        <mesh
-          key={`script-${i}`}
-          position={[d.x, d.y, d.z]}
-          rotation={[d.rot, d.rot * 0.5, d.rot]}
-        >
-          <planeGeometry args={[0.15, 0.2]} />
-          <meshBasicMaterial
-            color="#a78bfa"
-            transparent
-            opacity={0}
-            side={THREE.DoubleSide}
-          />
-        </mesh>
-      ))}
+      {isScript && (
+        <group>
+          <mesh position={[-0.45, 0.25, -1.1]} rotation={[0.2, 0.3, 0]}>
+            <planeGeometry args={[0.18, 0.27]} />
+            <meshBasicMaterial
+              color="#a78bfa"
+              transparent
+              opacity={0.12}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <mesh position={[0.4, 0.15, -1.05]} rotation={[-0.15, -0.2, 0]}>
+            <planeGeometry args={[0.16, 0.22]} />
+            <meshBasicMaterial
+              color="#a78bfa"
+              transparent
+              opacity={0.1}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        </group>
+      )}
 
-      {/* Rendering: emissive engine rings */}
-      {isRendering && renderEngines?.map((d, i) => (
-        <mesh
-          key={`engine-${i}`}
-          position={[0, d.yOffset, 0]}
-          rotation={[-Math.PI / 2, 0, 0]}
-        >
-          <ringGeometry args={[d.radius, d.radius + 0.04, 32]} />
-          <meshBasicMaterial
-            color="#ef4444"
-            transparent
-            opacity={0}
-            side={THREE.DoubleSide}
-            blending={THREE.AdditiveBlending}
-            depthWrite={false}
-          />
-        </mesh>
-      ))}
+      {isRendering && (
+        <group>
+          <mesh position={[0, -0.55, -1]} rotation={[0, 0, 0]}>
+            <ringGeometry args={[0.28, 0.36, 64]} />
+            <meshBasicMaterial
+              color="#ef4444"
+              transparent
+              opacity={0.12}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <mesh position={[0, -0.5, -1]} rotation={[0, 0, 0]}>
+            <ringGeometry args={[0.42, 0.52, 64]} />
+            <meshBasicMaterial
+              color="#f97316"
+              transparent
+              opacity={0.08}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        </group>
+      )}
+
+      {isUpload && (
+        <group>
+          <mesh position={[0, -0.3, -0.8]} rotation={[Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.42, 0.55, 64]} />
+            <meshBasicMaterial
+              color="#10b981"
+              transparent
+              opacity={0.18}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+          <mesh position={[0, -0.1, -0.75]} rotation={[Math.PI / 2, 0, 0]}>
+            <ringGeometry args={[0.16, 0.22, 64]} />
+            <meshBasicMaterial
+              color="#34d399"
+              transparent
+              opacity={0.2}
+              side={THREE.DoubleSide}
+            />
+          </mesh>
+        </group>
+      )}
     </group>
   );
 }
@@ -355,6 +373,9 @@ function StageDispatchedFX({
 // ---------------------------------------------------------------------------
 
 export default function PhantomWorkspace() {
+  const currentStage = usePipelineStore((s) => s.currentStage);
+  const { currentPresence, isConnected } = usePresence();
+
   return (
     <div className="fixed inset-0 z-0 pointer-events-none">
       <Canvas
@@ -366,8 +387,31 @@ export default function PhantomWorkspace() {
           powerPreference: 'high-performance',
         }}
       >
-        <SceneEnvironment />
+        <SceneEnvironment currentPresence={currentPresence} />
       </Canvas>
+
+      <div
+        style={{
+          position: 'absolute',
+          top: 16,
+          left: '50%',
+          transform: 'translateX(-50%)',
+          padding: '0.5rem 1rem',
+          borderRadius: 9999,
+          background: 'rgba(15, 23, 42, 0.72)',
+          color: '#f8fafc',
+          fontSize: '0.85rem',
+          backdropFilter: 'blur(10px)',
+          pointerEvents: 'none',
+        }}
+      >
+        <span style={{ fontWeight: 600, marginRight: 8 }}>
+          {currentStage ? `Stage: ${currentStage}` : 'Awaiting pipeline...'}
+        </span>
+        <span style={{ opacity: 0.8 }}>
+          {isConnected ? 'Presence live' : 'Presence disconnected'}
+        </span>
+      </div>
     </div>
   );
 }

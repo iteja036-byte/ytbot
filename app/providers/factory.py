@@ -12,8 +12,14 @@ class ProviderFactory:
     methods and vice versa.
     """
 
-    def __init__(self, config: GlobalConfig) -> None:
+    def __init__(
+        self,
+        config: GlobalConfig,
+        *,
+        allow_test_providers: bool = False,
+    ) -> None:
         self._config = config
+        self._allow_test_providers = allow_test_providers
 
         # ── Text provider registry (existing) ──────────────────────────
         self._cache: dict[str, ProviderInterface] = {}
@@ -48,10 +54,18 @@ class ProviderFactory:
         self._registry["openai"] = OpenAIProvider
         self._registry["ollama"] = OllamaProvider
 
-        from app.providers.stub_video_provider import StubVideoProvider
+        from app.providers.remote.provider import RemoteVideoGenerationProvider
         from app.providers.wan_comfyui_provider import WanComfyUIProvider
-        self._video_registry["stub"] = StubVideoProvider
         self._video_registry["wan"] = WanComfyUIProvider
+        self._video_registry["remote"] = RemoteVideoGenerationProvider
+
+        # Stub provider exists ONLY for tests; it produces testsrc2
+        # placeholder videos that would silently substitute for real
+        # generation in production if exposed. Test code must opt-in
+        # explicitly via ``allow_test_providers=True``.
+        if self._allow_test_providers:
+            from app.providers.stub_video_provider import StubVideoProvider
+            self._video_registry["stub"] = StubVideoProvider
 
     def _build(self, name: str) -> ProviderInterface:
         pconf = self._config.providers.get(name) or ProviderConfig()

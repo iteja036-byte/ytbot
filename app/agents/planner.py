@@ -536,14 +536,13 @@ class PlanValidator:
             raise PlanSchemaError("AI response field 'downstream' must be an object")
 
         duration = payload.get("duration_sec")
-        if (
-            not isinstance(duration, int)
-            or isinstance(duration, bool)
-            or not 15 <= duration <= 1800
-        ):
+        if not isinstance(duration, int) or isinstance(duration, bool):
             raise PlanSchemaError(
                 "AI response field 'duration_sec' must be an integer in [15, 1800]"
             )
+        # Clamp out-of-range LLM answers (e.g. a "short 5-second clip") into
+        # the valid production range instead of failing the whole run.
+        payload["duration_sec"] = min(1800, max(15, duration))
 
         for list_key in ("search_keywords", "hashtags"):
             value = payload.get(list_key)

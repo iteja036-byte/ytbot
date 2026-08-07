@@ -33,20 +33,20 @@ export const PHASE_COLORS = {
 };
 
 export const GUARDIAN_MESSAGES: Record<string, string> = {
-  idle: 'Awaiting your command...',
+  idle: 'Good evening. What are we creating today?',
   listening: 'I sense a new creation taking shape...',
-  planner: 'Analyzing your idea... distilling the creative essence.',
-  research: 'Gathering intelligence from the digital expanse...',
-  script: 'Crafting the narrative tapestry... weaving words into meaning.',
-  asset_collection: 'Hunting for the perfect visuals across the cosmos...',
-  voiceover: 'Breathing life into words... the voice takes form.',
-  video_generation: 'Forging the timeline... frame by frame by frame.',
-  subtitles: 'Inscribing the words upon the light...',
-  thumbnail: 'Capturing the essence in a single frozen moment...',
-  metadata: 'Optimizing for discovery... tagging the dimensions.',
-  upload: 'Launching into the world... releasing the creation.',
+  planner: 'Planning your story... the room prepares to awaken.',
+  research: 'Research started. The room hums as data blooms into form.',
+  script: 'Script assembly begins. Blueprints are appearing above the table.',
+  asset_collection: 'Gathering assets now. Visual fragments are coalescing.',
+  voiceover: 'Voicework is taking shape. The companion begins to speak.',
+  video_generation: 'Rendering is underway. Lights dim and the room heats.',
+  subtitles: 'Text traces appear in the air, synced to the story.',
+  thumbnail: 'A spotlight captures the perfect frame.',
+  metadata: 'Metadata is being written into the stream.',
+  upload: 'Upload started. A portal opens and the output rises.',
   notification: 'It is done.',
-  completed: 'Your creation has been launched into the world. The forge is pleased.',
+  completed: 'Your creation is complete. The forge has delivered it.',
   failed: 'The forge falters... but we will rise again.',
 };
 

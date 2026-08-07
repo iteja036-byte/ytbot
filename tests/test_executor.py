@@ -144,6 +144,34 @@ class TestPipelineExecutor:
         assert len(events) == 1
         assert events[0].event_type == EventType.EXECUTOR_COMPLETED
 
+    def test_executor_injects_event_bus_into_stages(self) -> None:
+        """Stage-internal SCENE_PROGRESS events must stream to the same
+        bus the executor publishes on — the bus is injected into every
+        stage at execute() time."""
+        bus = EventBus()
+        events: list[PipelineEvent] = []
+        bus.subscribe(EventType.SCENE_PROGRESS, lambda e: events.append(e))
+        stages = build_default_stages(
+            planner=_MockPlanner(),
+            generate_text=lambda p: "Mock content.\n\nSecond paragraph.",
+            upload_video=lambda p, m: "vid_123",
+            send_notification=lambda m: None,
+            render_video=lambda ctx: "/tmp/test.mp4",
+            search_assets=lambda q, m: [],
+            generate_audio=lambda t, p: p,
+        )
+        planner_stage = stages[3]
+        assert getattr(planner_stage, "_event_bus", None) is None
+        pl = Pipeline(stages, config=PipelineConfig())
+        ex = PipelineExecutor(pl, event_bus=bus)
+        ex.execute("Test events")
+        assert events
+        planned = [e for e in events if e.metadata.get("phase") == "planned"]
+        assert planned
+        assert planned[0].metadata.get("status") == "PENDING"
+        assert planned[0].metadata.get("scene_id")
+        assert planned[0].metadata.get("prompt")
+
     def test_executor_with_custom_config(self) -> None:
         stages = build_default_stages(
             planner=_MockPlanner(),

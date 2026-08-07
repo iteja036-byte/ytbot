@@ -71,3 +71,14 @@ class ProviderJobTimeoutError(VideoProviderError):
 
     Raised by the shared polling loop, not by the provider SDK directly.
     """
+
+
+class ProviderInfrastructureError(VideoProviderError):
+    """The generation backend is unreachable or misconfigured.
+
+    Raised when a remote execution endpoint (remote ComfyUI, RunPod,
+    Vast.ai, Modal, etc.) cannot be contacted, authenticated, or used to
+    start a job.  Distinct from a *generation* failure: this is an
+    infrastructure/availability problem, so it is marked retryable and
+    never falls back to a placeholder video.
+    """

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
 import time
@@ -24,6 +25,7 @@ from app.pipeline.domain_models import (
     scene_completed,
     scene_failed,
     scene_started,
+    scene_to_payload,
 )
 from app.pipeline.event_bus import (
     EventBus,
@@ -180,8 +182,24 @@ class PipelineStage(Protocol):
 class BaseStage:
     name: str = "unnamed-stage"
 
-    def __init__(self, *, logger: logging.Logger | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        logger: logging.Logger | None = None,
+        event_bus: EventBus | None = None,
+    ) -> None:
         self._log = logger or _LOG
+        self._event_bus: EventBus | None = event_bus
+
+    def set_event_bus(self, bus: EventBus | None) -> None:
+        """Attach (or detach) the pipeline's event bus.
+
+        Allows the :class:`PipelineExecutor` to inject its own bus into
+        already-constructed stages so stage-internal events (e.g.
+        ``SCENE_PROGRESS``) stream to the same SSE / WebSocket consumers
+        as the executor's lifecycle events.
+        """
+        self._event_bus = bus
 
     @abstractmethod
     def execute(self, context: "PipelineContext") -> "PipelineContext":
@@ -562,7 +580,33 @@ class ScenePlannerStage(BaseStage):
             "stage.finish stage=%s scenes=%d",
             self.name, len(scenes),
         )
+        self._emit_planned_scenes(context, scenes)
         return replace(context, scenes=scenes)
+
+    def _emit_planned_scenes(
+        self,
+        context: PipelineContext,
+        scenes: tuple[SceneContract, ...],
+    ) -> None:
+        """Emit a ``SCENE_PROGRESS`` event per planned scene (status PENDING).
+
+        Gives consumers (frontend log viewer) the full scene list up front
+        so each shot can render PENDING → GENERATING → COMPLETE / FAILED.
+        """
+        if self._event_bus is None:
+            return
+        for scene in scenes:
+            self._event_bus.publish(PipelineEvent(
+                event_type=EventType.SCENE_PROGRESS,
+                execution_id=context.execution_id,
+                stage=self.name,
+                message=f"scene={scene.scene_id} planned",
+                metadata={
+                    **scene_to_payload(scene),
+                    "phase": VideoPhase.PLANNED.value,
+                    "progress": 0.0,
+                },
+            ))
 
     # ------------------------------------------------------------------
     # Helpers
@@ -886,15 +930,19 @@ class VideoGenerationStage(BaseStage):
         provider_factory: Any | None = None,
         event_bus: EventBus | None = None,
         ffmpeg_path: str = "ffmpeg",
+        ffprobe_path: str = "ffprobe",
         output_dir: str | None = None,
         poll_config: dict[str, float] | None = None,
+        strict_verification: bool = False,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self._factory = provider_factory
         self._event_bus = event_bus
         self._ffmpeg = ffmpeg_path
+        self._ffprobe = ffprobe_path
         self._output_dir = output_dir
+        self._strict_verification = strict_verification
         # Polling defaults match the legacy time.sleep(2) behaviour
         # so that local development and tests complete quickly.
         self._poll_config = poll_config or {
@@ -931,24 +979,35 @@ class VideoGenerationStage(BaseStage):
                         scene, context, output_dir,
                     )
                 except Exception as exc:
-                    # Provider construction / infra failures fall back to the
-                    # FFmpeg placeholder so the pipeline always advances.
+                    # A configured provider must NEVER silently fall back to a
+                    # fake/placeholder video. Any failure is surfaced as a typed
+                    # FAILED scene so operators see exactly why generation did
+                    # not happen (e.g. ComfyUI unreachable).
                     self._log.warning(
-                        "video.provider_fallback scene=%s error=%s",
-                        scene.scene_id, exc,
+                        "video.provider_error scene=%s error_type=%s error=%s",
+                        scene.scene_id, type(exc).__name__, exc,
                     )
-                    scene, generated = self._generate_placeholder(
-                        scene, context, output_dir, idx,
-                    ), None
+                    scene, generated = self._fail_scene(
+                        scene, context, exc, job_id=None,
+                    )
                 updated_scenes.append(scene)
                 if generated is not None:
                     generated_videos.append(generated)
                 continue
 
-            scene, generated = self._generate_placeholder(scene, context, output_dir, idx), None
-            if generated is not None:
-                generated_videos.append(generated)
-            updated_scenes.append(scene)
+            # Production must NEVER fall back to placeholder/stub videos.
+            # If no provider is configured, the scene fails loudly with
+            # a typed error so operators see exactly why and the pipeline
+            # does not produce any fake output.
+            from app.providers.exceptions import VideoProviderError
+            failed_scene, _ = self._fail_scene(
+                scene, context,
+                VideoProviderError(
+                    "video_generation: no video provider configured (factory is None)"
+                ),
+                job_id=None,
+            )
+            updated_scenes.append(failed_scene)
 
         new_scenes = tuple(updated_scenes)
         completed = [s for s in new_scenes if s.status == SceneStatus.COMPLETE]
@@ -1004,6 +1063,18 @@ class VideoGenerationStage(BaseStage):
         async def _run() -> tuple[SceneContract, GeneratedVideo | None]:
             capabilities = await provider.get_capabilities()
 
+            health_check = getattr(provider, "health_check", None)
+            if callable(health_check):
+                health = await health_check()
+                if not health.healthy:
+                    return self._fail_scene(
+                        scene, context,
+                        VideoProviderError(
+                            health.error or "video provider unavailable",
+                        ),
+                        job_id=None,
+                    )
+
             prompt = scene.optimized_prompt or scene.visual_prompt or scene.prompt
             negative = scene.negative_prompt or ""
             duration = max(1, scene.estimated_duration_seconds or 8)
@@ -1019,6 +1090,7 @@ class VideoGenerationStage(BaseStage):
             )
 
             try:
+                gen_start = time.perf_counter()
                 handle = await provider.generate_scene(request)
             except VideoProviderError as exc:
                 return self._fail_scene(scene, context, exc, job_id=None)
@@ -1048,6 +1120,32 @@ class VideoGenerationStage(BaseStage):
                     output_path = await provider.download_result(
                         handle, destination=str(output_dir),
                     )
+                    try:
+                        verify_report = self._verify_scene_output(
+                            scene, context, handle, output_path, request,
+                        )
+                    except Exception as exc:
+                        self._log.warning(
+                            "video.verification_failed scene=%s output=%s error=%s",
+                            scene.scene_id, output_path, exc,
+                        )
+                        return self._fail_scene(
+                            scene, context,
+                            ProviderGenerationError(str(exc)),
+                            job_id=handle.job_id,
+                        )
+                    gen_time = time.perf_counter() - gen_start
+                    print("\nREMOTE GENERATION SUCCESS")
+                    print(f"Scene ID: {scene.scene_id}")
+                    print(f"Prompt: {request.prompt[:120]}")
+                    print(f"Generation Time: {gen_time:.2f}s")
+                    print(f"Downloaded File: {output_path}")
+                    print(
+                        f"Resolution: "
+                        f"{verify_report.get('width')}x{verify_report.get('height')}"
+                    )
+                    print(f"Duration: {float(verify_report.get('duration', 0)):.2f}s")
+                    print(f"FPS: {verify_report.get('fps')}")
                     video = self._build_generated_video(
                         scene, output_path, handle, status,
                     )
@@ -1076,6 +1174,46 @@ class VideoGenerationStage(BaseStage):
         except VideoProviderError as exc:
             return self._fail_scene(scene, context, exc, job_id=None)
 
+    def _verify_scene_output(
+        self,
+        scene: SceneContract,
+        context: PipelineContext,
+        handle: VideoJobHandle,
+        output_path: str,
+        request: VideoGenerationRequest,
+    ) -> dict[str, Any]:
+        """Validate a downloaded generation result before accepting it.
+
+        Structural checks (exists, non-empty, valid codec, sane fps /
+        duration / resolution, motion) always run.  When
+        ``strict_verification`` is enabled the output must also match the
+        requested fps, duration and resolution — any mismatch rejects the
+        scene instead of silently accepting a wrong-size file.
+
+        Returns the verifier report dict (width/height/duration/fps/codec/...)
+        so callers can log or display the verified values.
+        """
+        verifier = RealGenerationVerifier(
+            ffmpeg_path=self._ffmpeg, ffprobe_path=self._ffprobe,
+        )
+        verify_kwargs: dict[str, Any] = {}
+        if self._strict_verification:
+            verify_kwargs.update(
+                expected_fps=request.fps,
+                expected_duration_seconds=request.duration_seconds,
+                expected_resolution=(request.width, request.height),
+            )
+        report = verifier.verify(output_path, **verify_kwargs)
+        self._log.info(
+            "video.verified scene=%s output=%s width=%s height=%s fps=%s "
+            "duration=%ss codec=%s audio=%s bytes=%s",
+            scene.scene_id, output_path,
+            report.get("width"), report.get("height"), report.get("fps"),
+            report.get("duration"), report.get("codec"), report.get("audio_codec"),
+            report.get("file_size_bytes"),
+        )
+        return report
+
     def _fail_scene(
         self,
         scene: SceneContract,
@@ -1096,8 +1234,9 @@ class VideoGenerationStage(BaseStage):
             "video.scene_failed scene=%s job_id=%s error_type=%s error=%s",
             scene.scene_id, job_id, translated["error_type"], translated["message"],
         )
+        failed = scene_failed(scene)
         self._emit_progress(
-            context, scene, VideoPhase.FAILED, 0.0,
+            context, failed, VideoPhase.FAILED, 0.0,
             job_id=job_id,
             message=f"scene={scene.scene_id} failed: {translated['message']}",
             error_type=translated["error_type"],
@@ -1105,7 +1244,7 @@ class VideoGenerationStage(BaseStage):
             retry_attempt_count=translated["retry_attempt_count"],
             backoff_seconds=translated["backoff_seconds"],
         )
-        return scene_failed(scene), None
+        return failed, None
 
     def _translate_video_error(self, error: Exception) -> dict[str, Any]:
         """Map a provider exception to structured retry metadata.
@@ -1117,6 +1256,7 @@ class VideoGenerationStage(BaseStage):
         from app.providers.exceptions import (
             ProviderContentModeratedError,
             ProviderGenerationError,
+            ProviderInfrastructureError,
             ProviderInvalidRequestError,
             ProviderJobTimeoutError,
             ProviderRateLimitError,
@@ -1127,6 +1267,7 @@ class VideoGenerationStage(BaseStage):
             ProviderRateLimitError,
             ProviderJobTimeoutError,
             ProviderGenerationError,
+            ProviderInfrastructureError,
         )
         error_type = "VideoProviderError"
         if isinstance(error, ProviderContentModeratedError):
@@ -1180,40 +1321,6 @@ class VideoGenerationStage(BaseStage):
             file_size_bytes=file_size,
         )
 
-    def _generate_placeholder(
-        self,
-        scene: SceneContract,
-        context: PipelineContext,
-        output_dir: Path,
-        idx: int,
-    ) -> SceneContract:
-        scene = scene_started(scene)
-        self._emit_progress(context, scene, VideoPhase.PROCESSING, 0.0)
-
-        output_path = str(output_dir / f"scene_{idx:03d}.mp4")
-        duration = max(1, scene.estimated_duration_seconds or 5)
-
-        colours = ("blue", "red", "green", "yellow", "purple", "cyan", "white", "magenta")
-        colour = colours[idx % len(colours)]
-
-        cmd = [
-            self._ffmpeg, "-y",
-            "-f", "lavfi", "-i", f"color=c={colour}:s=1920x1080:d={duration}",
-            "-c:v", "libx264", "-preset", "ultrafast",
-            "-pix_fmt", "yuv420p",
-            output_path,
-        ]
-        try:
-            subprocess.run(cmd, capture_output=True, text=True, timeout=30)
-            scene = scene_completed(scene, output_path=output_path)
-        except Exception as exc:
-            self._log.warning("video.placeholder_failed scene=%s error=%s", scene.scene_id, exc)
-            Path(output_path).write_text("")
-            scene = scene_completed(scene, output_path=output_path)
-
-        self._emit_progress(context, scene, VideoPhase.COMPLETE, 1.0)
-        return scene
-
     def _emit_progress(
         self,
         context: PipelineContext,
@@ -1231,7 +1338,7 @@ class VideoGenerationStage(BaseStage):
         if self._event_bus is None:
             return
         metadata: dict[str, Any] = {
-            "scene_id": scene.scene_id,
+            **scene_to_payload(scene),
             "phase": phase.value,
             "provider": getattr(self._factory, "_video_registry", {}).get("default", "ffmpeg"),
             "progress": progress,
@@ -1297,7 +1404,7 @@ class MusicStage(BaseStage):
                 self._log.warning("music.generation_failed error=%s", exc)
 
         if not Path(music_path).exists():
-            Path(music_path).write_text("")
+            music_path = write_silent_mp3(music_path)
 
         manifest = context.asset_manifest
         if manifest is not None:
@@ -1371,7 +1478,7 @@ class SoundEffectsStage(BaseStage):
                     self._log.warning("sfx.generation_failed error=%s", exc)
 
         if not Path(effects_path).exists():
-            Path(effects_path).write_text("")
+            effects_path = write_silent_mp3(effects_path)
 
         manifest = context.asset_manifest
         manifest_dict = {
@@ -1433,16 +1540,29 @@ class MovieCompilerStage(BaseStage):
         ]
 
         if not scene_paths:
-            self._log.warning("movie.no_scene_videos — creating placeholder")
-            subprocess.run(
-                [self._ffmpeg, "-y",
-                 "-f", "lavfi", "-i", "color=c=black:s=1920x1080:d=5",
-                 "-c:v", "libx264", "-preset", "fast",
-                 "-pix_fmt", "yuv420p", output],
-                capture_output=True, text=True, timeout=30,
+            # No scene produced a verified video — compiling a fake/black
+            # placeholder would silently mask generation failures. Fail loudly.
+            raise StageExecutionError(
+                "MovieCompilerStage has no completed scene videos to compile — "
+                "video generation failed for every scene",
+                stage=self.name,
             )
-        else:
-            self._compile_movie(scene_paths, context, output)
+        self._compile_movie(scene_paths, context, output)
+
+        # Confirm the compiler produced a real file. No empty/placeholder
+        # outputs may be returned as a successful manifest.
+        output_file = Path(output)
+        if not output_file.exists() or output_file.stat().st_size < 512:
+            raise StageExecutionError(
+                f"MovieCompilerStage output is missing or too small "
+                f"({output_file.stat().st_size if output_file.exists() else 0} bytes) "
+                f"at {output}",
+                stage=self.name,
+            )
+
+        output_abs = str(output_file.resolve())
+        print("\nMOVIE COMPILED SUCCESSFULLY")
+        print(f"Output:\n{output_abs}")
 
         total_duration = sum(
             s.estimated_duration_seconds for s in context.scenes
@@ -1476,13 +1596,15 @@ class MovieCompilerStage(BaseStage):
         audio_idx = 0
 
         if context.asset_manifest is not None:
-            if context.asset_manifest.voiceover_path and Path(context.asset_manifest.voiceover_path).exists():
-                audio_inputs.extend(["-i", context.asset_manifest.voiceover_path])
-                audio_filter_parts.append(f"[{audio_idx}]adelay=0|0[a{audio_idx}]")
+            voiceover = context.asset_manifest.voiceover_path
+            music = context.asset_manifest.background_music_path
+            if voiceover and _file_size(voiceover):
+                audio_inputs.extend(["-i", voiceover])
+                audio_filter_parts.append(f"[{1 + audio_idx}:a]adelay=0|0[a{audio_idx}]")
                 audio_idx += 1
-            if context.asset_manifest.background_music_path and Path(context.asset_manifest.background_music_path).exists():
-                audio_inputs.extend(["-i", context.asset_manifest.background_music_path])
-                audio_filter_parts.append(f"[{audio_idx}]volume=0.3[a{audio_idx}]")
+            if music and _file_size(music):
+                audio_inputs.extend(["-i", music])
+                audio_filter_parts.append(f"[{1 + audio_idx}:a]volume=0.3[a{audio_idx}]")
                 audio_idx += 1
 
         cmd = [self._ffmpeg, "-y", "-f", "concat", "-safe", "0",
@@ -1509,10 +1631,17 @@ class MovieCompilerStage(BaseStage):
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
             if r.returncode != 0:
-                self._log.warning("ffmpeg stderr=%s", r.stderr[:500])
-        except FileNotFoundError:
-            self._log.warning("ffmpeg not found, creating placeholder")
-            Path(output).write_text("")
+                raise StageExecutionError(
+                    f"ffmpeg movie compilation failed (returncode={r.returncode}): "
+                    f"{(r.stderr or r.stdout).strip()[:500]}",
+                    stage="movie_compiler",
+                )
+        except FileNotFoundError as exc:
+            raise StageExecutionError(
+                f"ffmpeg not found at {self._ffmpeg!r} — cannot compile movie "
+                f"without a real ffmpeg binary (no placeholders allowed)",
+                stage="movie_compiler",
+            ) from exc
         finally:
             if concat_file.exists():
                 concat_file.unlink()
@@ -1902,6 +2031,7 @@ def build_default_stages(
         VideoGenerationStage(
             provider_factory=provider_factory,
             event_bus=event_bus,
+            strict_verification=provider_factory is not None,
         ),
         VoiceoverStage(generate_audio=generate_audio),
         MusicStage(generate_music=generate_music),
@@ -2221,3 +2351,337 @@ def _file_size(path: str | Path) -> int | None:
     except OSError:
         return None
     return int(size)
+
+
+_KNOWN_VIDEO_CODECS = {
+    "h264", "hevc", "h265", "vp9", "av1", "mpeg4", "mpeg2video",
+    "mjpeg", "png", "bmp", "gif",  # image codecs — rejected when present as video
+}
+_VALID_VIDEO_CODECS = _KNOWN_VIDEO_CODECS - {"mjpeg", "png", "bmp", "gif"}
+_VALID_AUDIO_CODECS = {
+    "aac", "mp3", "mp2", "opus", "vorbis", "flac", "pcm_s16le",
+    "pcm_s24le", "ac3", "eac3", "alac",
+}
+
+
+class RealGenerationVerifier:
+    """Gatekeeper that rejects invalid AI video-generation outputs.
+
+    A generated scene is only accepted when the downloaded file:
+
+    * exists and is non-empty (not a corrupt/truncated stub),
+    * contains a real video stream with a valid codec, positive
+      resolution, a sane frame rate and positive duration,
+    * is not black, not a solid colour, and actually contains motion
+      (two sampled frames differ),
+    * has valid audio when an audio stream is present (and always when
+      ``require_audio`` is set),
+    * and — under strict verification — matches the requested fps,
+      duration, resolution and codec.
+
+    Anything else raises :class:`ValueError` with a human-readable
+    reason; the stage translates that into a FAILED scene so invalid
+    output is never accepted silently.
+    """
+
+    def __init__(
+        self,
+        ffmpeg_path: str = "ffmpeg",
+        ffprobe_path: str = "ffprobe",
+        require_audio: bool = False,
+    ) -> None:
+        self._ffmpeg = ffmpeg_path
+        self._ffprobe = ffprobe_path
+        self._require_audio = require_audio
+
+    def verify(
+        self,
+        path: str | Path,
+        *,
+        expected_fps: float | None = None,
+        expected_duration_seconds: float | None = None,
+        expected_resolution: tuple[int, int] | None = None,
+        expected_codec: str | None = None,
+    ) -> dict[str, Any]:
+        return verify_generated_video(
+            path,
+            ffmpeg_path=self._ffmpeg,
+            ffprobe_path=self._ffprobe,
+            expected_fps=expected_fps,
+            expected_duration_seconds=expected_duration_seconds,
+            expected_resolution=expected_resolution,
+            expected_codec=expected_codec,
+            require_audio=self._require_audio,
+        )
+
+
+def verify_generated_video(
+    path: str | Path,
+    *,
+    ffmpeg_path: str = "ffmpeg",
+    ffprobe_path: str = "ffprobe",
+    expected_fps: float | None = None,
+    expected_duration_seconds: float | None = None,
+    expected_resolution: tuple[int, int] | None = None,
+    expected_codec: str | None = None,
+    require_audio: bool = False,
+) -> dict[str, Any]:
+    """Validate that *path* is a real, non-solid AI-generated video.
+
+    Checks, in order:
+    1. File exists and is larger than a degenerate empty/corrupt stub.
+    2. ffprobe finds a video stream with a valid codec, positive
+       resolution, a sane frame rate, and positive duration.
+    3. When expectations are given, the probed values must match them
+       (fps within ±2, duration within ±10%, exact resolution, codec).
+    4. When ``require_audio`` is set, an audio stream with a known
+       codec must be present; otherwise a present audio stream is
+       validated but its absence is not an error.
+    5. Two sampled frames are not solid color and are not byte-identical
+       (i.e. the video actually has moving content).
+
+    Raises
+    ------
+    ValueError
+        Any check fails, with a human-readable reason.
+    """
+    p = Path(path)
+    try:
+        size = p.stat().st_size
+    except OSError:
+        raise ValueError(f"video output missing: {path}") from None
+    if size <= 0:
+        raise ValueError(f"video output is empty (0 bytes): {path}")
+    if size < 512:
+        raise ValueError(f"video output suspiciously small ({size} bytes): {path}")
+
+    probe = _probe_video_ffprobe(p, ffprobe_path)
+    streams = probe.get("streams") or []
+    if not streams:
+        raise ValueError(f"no video stream found in {path}")
+    stream = streams[0]
+    width = int(stream.get("width") or 0)
+    height = int(stream.get("height") or 0)
+    if width <= 0 or height <= 0:
+        raise ValueError(f"invalid video resolution {width}x{height} in {path}")
+    duration = _probe_video_duration(stream, probe.get("format") or {})
+    if duration is None or duration <= 0:
+        raise ValueError(f"invalid video duration {duration!r} in {path}")
+
+    codec = str(stream.get("codec_name") or "").lower()
+    if not codec:
+        raise ValueError(f"video stream in {path} has no codec")
+    if codec not in _VALID_VIDEO_CODECS:
+        raise ValueError(f"invalid video codec {codec!r} in {path}")
+
+    fps = _probe_video_fps(stream, duration)
+    if fps is None or fps <= 0:
+        raise ValueError(f"invalid frame rate in {path}")
+
+    audio_codec: str | None = None
+    audio_probe = _probe_audio_ffprobe(p, ffprobe_path)
+    audio_streams = audio_probe.get("streams") or []
+    if audio_streams:
+        audio_codec = str(audio_streams[0].get("codec_name") or "").lower()
+        if audio_codec and audio_codec not in _VALID_AUDIO_CODECS:
+            raise ValueError(f"invalid audio codec {audio_codec!r} in {path}")
+    if require_audio and not audio_codec:
+        raise ValueError(f"no audio stream found in {path}")
+
+    if expected_fps is not None and abs(fps - float(expected_fps)) > 2.0:
+        raise ValueError(
+            f"fps mismatch: got {fps:.2f}, expected {expected_fps}"
+        )
+    if expected_duration_seconds is not None:
+        diff = abs(duration - float(expected_duration_seconds))
+        if diff > max(1.0, float(expected_duration_seconds) * 0.1):
+            raise ValueError(
+                f"duration mismatch: got {duration:.2f}s, "
+                f"expected ~{expected_duration_seconds}s"
+            )
+    if expected_resolution is not None and (width, height) != tuple(expected_resolution):
+        raise ValueError(
+            f"resolution mismatch: got {width}x{height}, "
+            f"expected {expected_resolution[0]}x{expected_resolution[1]}"
+        )
+    if expected_codec is not None and codec != str(expected_codec).lower():
+        raise ValueError(
+            f"codec mismatch: got {codec!r}, expected {expected_codec!r}"
+        )
+
+    _assert_moving_video(p, duration, ffmpeg_path)
+    return {
+        "width": width,
+        "height": height,
+        "duration": duration,
+        "fps": round(fps, 3),
+        "codec": codec,
+        "audio_codec": audio_codec,
+        "file_size_bytes": size,
+    }
+
+
+def _probe_video_ffprobe(path: str | Path, ffprobe_path: str) -> dict[str, Any]:
+    """Run ffprobe against *path* and return parsed JSON (streams + format)."""
+    cmd = [
+        ffprobe_path, "-v", "error",
+        "-select_streams", "v:0",
+        "-show_entries", (
+            "stream=codec_type,codec_name,width,height,duration,nb_frames,avg_frame_rate"
+        ),
+        "-show_entries", "format=duration,size",
+        "-of", "json",
+        str(path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except Exception as exc:
+        raise ValueError(f"ffprobe unavailable: {exc}") from exc
+    if proc.returncode != 0:
+        raise ValueError(
+            f"ffprobe failed for {path}: "
+            f"{(proc.stderr or proc.stdout).strip()[:300]}"
+        )
+    try:
+        return json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"ffprobe output was not JSON: {exc}") from exc
+
+
+def _probe_audio_ffprobe(path: str | Path, ffprobe_path: str) -> dict[str, Any]:
+    """Probe the first audio stream (codec_name only).  Empty on failure."""
+    cmd = [
+        ffprobe_path, "-v", "error",
+        "-select_streams", "a:0",
+        "-show_entries", "stream=codec_type,codec_name,duration",
+        "-of", "json",
+        str(path),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    except Exception:
+        return {}
+    if proc.returncode != 0:
+        return {}
+    try:
+        return json.loads(proc.stdout or "{}")
+    except json.JSONDecodeError:
+        return {}
+
+
+def _probe_video_fps(stream: dict[str, Any], duration: float) -> float | None:
+    """Derive frames-per-second from ffprobe metadata.
+
+    Prefers ``avg_frame_rate`` (``num/den``) and falls back to
+    ``nb_frames / duration``.
+    """
+    raw = stream.get("avg_frame_rate")
+    if isinstance(raw, str) and raw not in ("", "0/0", "N/A"):
+        try:
+            num, _, den = raw.partition("/")
+            den = den or "1"
+            value = float(num) / float(den)
+        except (ValueError, ZeroDivisionError):
+            value = 0.0
+        if value > 0:
+            return value
+    try:
+        frames = int(stream.get("nb_frames") or 0)
+    except (TypeError, ValueError):
+        frames = 0
+    if frames > 0 and duration > 0:
+        return frames / duration
+    return None
+
+
+def _probe_video_duration(
+    stream: dict[str, Any],
+    format_info: dict[str, Any],
+) -> float | None:
+    for src in (stream, format_info):
+        raw = src.get("duration")
+        if raw:
+            try:
+                value = float(raw)
+            except (TypeError, ValueError):
+                continue
+            if value > 0:
+                return value
+    return None
+
+
+def _frame_luma(
+    path: str | Path,
+    timestamp: float,
+    ffmpeg_path: str,
+) -> tuple[float, float, bytes]:
+    """Decode one gray frame at *timestamp*; return (mean, stdev, raw bytes)."""
+    cmd = [
+        ffmpeg_path, "-v", "error",
+        "-i", str(path),
+        "-ss", f"{timestamp:.3f}",
+        "-frames:v", "1",
+        "-f", "rawvideo", "-pix_fmt", "gray", "-",
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, timeout=60)
+    except Exception as exc:
+        raise ValueError(f"ffmpeg unavailable: {exc}") from exc
+    if proc.returncode != 0 or not proc.stdout:
+        raise ValueError(
+            f"could not decode frame at t={timestamp:.3f}s: "
+            f"{proc.stderr.decode(errors='replace')[:200]}"
+        )
+    data = proc.stdout
+    mean = sum(data) / len(data)
+    variance = sum((b - mean) ** 2 for b in data) / len(data)
+    return mean, variance ** 0.5, data
+
+
+def _assert_moving_video(
+    path: str | Path,
+    duration: float,
+    ffmpeg_path: str,
+) -> None:
+    t1 = max(0.0, min(duration * 0.2, duration * 0.5))
+    t2 = min(duration * 0.8, max(duration - 0.05, duration * 0.5))
+    if t2 <= t1:
+        t2 = min(duration, t1 + 0.05)
+    _, std1, frame1 = _frame_luma(path, t1, ffmpeg_path)
+    _, std2, frame2 = _frame_luma(path, t2, ffmpeg_path)
+    if std1 < 2.0 and std2 < 2.0:
+        raise ValueError(
+            f"video appears to be a solid color "
+            f"(luma stddev {std1:.2f}, {std2:.2f})"
+        )
+    if frame1 == frame2:
+        raise ValueError("video appears static (identical sampled frames)")
+
+
+def write_silent_mp3(
+    path: str | Path,
+    ffmpeg_path: str = "ffmpeg",
+    duration_sec: int = 3,
+) -> str:
+    """Write a real (playable) silent MP3 placeholder with FFmpeg.
+
+    Falls back to an empty file only if FFmpeg itself fails, so the
+    caller can still run.  Downstream consumers (MovieCompiler) skip
+    empty audio tracks defensively.
+    """
+    dest = Path(path)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        ffmpeg_path, "-y",
+        "-f", "lavfi", "-i", "anullsrc=r=44100:cl=stereo",
+        "-t", str(duration_sec),
+        "-c:a", "libmp3lame", "-q:a", "9",
+        str(dest),
+    ]
+    try:
+        subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+    except Exception as exc:
+        _LOG.warning("silent_mp3.failed path=%s error=%s", dest, exc)
+    if not dest.exists() or dest.stat().st_size == 0:
+        dest.write_text("")
+    return str(dest)

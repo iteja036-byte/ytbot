@@ -21,12 +21,13 @@ _LOG = logging.getLogger("app.providers.stub_video")
 
 
 class StubVideoProvider(LocalVideoProviderMixin, VideoProviderInterface):
-    """Placeholder video provider that generates colored FFmpeg test videos.
+    """Test-only video provider that renders a synthetic FFmpeg video.
 
     The first ``check_status`` call returns PROCESSING; the second
-    returns COMPLETE with a deterministic output path.  Useful for
-    development, testing, and pipeline dry-runs when no real AI video
-    provider is configured.
+    returns COMPLETE with a deterministic output path.  Renders a moving
+    ``testsrc2`` test pattern (not a solid colour frame) so generated
+    output passes the pipeline's motion verification.  Intended for
+    development, testing, and pipeline dry-runs — never production.
     """
 
     def __init__(self, config: object | None = None, ffmpeg_path: str = "ffmpeg") -> None:
@@ -34,6 +35,7 @@ class StubVideoProvider(LocalVideoProviderMixin, VideoProviderInterface):
         self._counter = 0
         self._poll_count: int = 0
         self._output_path: str = ""
+        self._request: VideoGenerationRequest | None = None
 
     async def generate_scene(
         self,
@@ -41,6 +43,7 @@ class StubVideoProvider(LocalVideoProviderMixin, VideoProviderInterface):
     ) -> VideoJobHandle:
         self._counter += 1
         self._poll_count = 0
+        self._request = request
         self._output_path = str(
             Path("/tmp") / f"stub_{request.scene_id}_{self._counter}.mp4"
         )
@@ -72,6 +75,43 @@ class StubVideoProvider(LocalVideoProviderMixin, VideoProviderInterface):
             status=VideoJobState.PROCESSING,
             progress=0.5,
         )
+
+    async def download_result(
+        self,
+        handle: VideoJobHandle,
+        destination: str = "",
+    ) -> str:
+        """Render a real, moving MP4 test pattern into *destination*.
+
+        The local stub writes output in-place during download, so the
+        resulting file always exists, is playable, and passes the
+        pipeline's motion verification (``testsrc2``, not a solid
+        colour frame).  Downstream stages (MovieCompiler, Subtitle,
+        etc.) can consume it normally.
+        """
+        dest = Path(destination) if destination else Path("/tmp")
+        dest.mkdir(parents=True, exist_ok=True)
+        output_path = dest / f"stub_{handle.scene_id}.mp4"
+        req = self._request
+        source = (
+            f"testsrc2=s={req.width}x{req.height}:d={req.duration_seconds}:r={req.fps}"
+            if req is not None
+            else "testsrc2=s=1280x720:d=3:r=24"
+        )
+        cmd = [
+            self._ffmpeg, "-y",
+            "-f", "lavfi", "-i", source,
+            "-c:v", "libx264", "-preset", "ultrafast",
+            "-pix_fmt", "yuv420p",
+            str(output_path),
+        ]
+        try:
+            subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        except Exception as exc:
+            _LOG.warning("stub.ffmpeg_failed scene=%s error=%s", handle.scene_id, exc)
+            output_path.write_bytes(b"")
+        self._output_path = str(output_path)
+        return str(output_path)
 
     async def cancel_generation(
         self,

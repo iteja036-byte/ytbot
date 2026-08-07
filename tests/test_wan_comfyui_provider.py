@@ -558,11 +558,21 @@ class TestFactoryRegistration:
         assert isinstance(provider, WanComfyUIProvider)
 
     @pytest.mark.anyio
-    async def test_stub_still_registered(self) -> None:
+    async def test_stub_registered_only_when_test_providers_allowed(self) -> None:
         from app.providers.config import GlobalConfig
         from app.providers.factory import ProviderFactory
         from app.providers.stub_video_provider import StubVideoProvider
 
-        factory = ProviderFactory(config=GlobalConfig())
-        provider = factory.create_video("stub")
+        # Production-default factory MUST NOT expose the stub — selecting
+        # "stub" in production would silently substitute testsrc2 videos
+        # for real generation. The factory should raise.
+        prod_factory = ProviderFactory(config=GlobalConfig())
+        with pytest.raises(ValueError, match="Unknown video provider"):
+            prod_factory.create_video("stub")
+
+        # Tests opt in explicitly to retain coverage of the stub itself.
+        test_factory = ProviderFactory(
+            config=GlobalConfig(), allow_test_providers=True,
+        )
+        provider = test_factory.create_video("stub")
         assert isinstance(provider, StubVideoProvider)

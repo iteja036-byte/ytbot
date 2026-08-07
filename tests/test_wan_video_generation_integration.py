@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -22,7 +23,49 @@ from app.pipeline.pipeline import (
 )
 from app.providers.wan_comfyui_provider import WanComfyUIProvider
 
-_VIDEO_BYTES = b"mock mp4 content"
+
+def _render_mp4_bytes(source: str) -> bytes:
+    import os
+    import tempfile
+
+    fd, tmp = tempfile.mkstemp(suffix=".mp4")
+    os.close(fd)
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-v", "error", "-y",
+             "-f", "lavfi", "-i", source,
+             "-c:v", "libx264", "-preset", "ultrafast",
+             str(tmp)],
+            capture_output=True, timeout=60,
+        )
+        if proc.returncode != 0 or not os.path.exists(tmp):
+            raise RuntimeError(
+                f"ffmpeg failed to render {source}: "
+                f"{proc.stderr.decode(errors='replace')[:300]}"
+            )
+        return Path(tmp).read_bytes()
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+try:
+    _MOVING_MP4 = _render_mp4_bytes("testsrc2=s=320x180:d=1:r=8")
+    _SOLID_MP4 = _render_mp4_bytes("color=c=blue:s=320x180:d=1")
+    _FFMPEG_UNAVAILABLE: str | None = None
+except Exception as _fixture_exc:
+    _MOVING_MP4 = b""
+    _SOLID_MP4 = b""
+    _FFMPEG_UNAVAILABLE = str(_fixture_exc)
+
+pytestmark = pytest.mark.skipif(
+    _FFMPEG_UNAVAILABLE is not None,
+    reason=f"ffmpeg required for integration fixtures: {_FFMPEG_UNAVAILABLE}",
+)
+
+_VIDEO_BYTES = _MOVING_MP4
 _PROMPT_ID = "int-001"
 
 
@@ -207,11 +250,53 @@ class TestEndToEndWanGeneration:
         assert complete_events
         assert complete_events[0].metadata.get("job_id") == _PROMPT_ID
         assert complete_events[0].metadata.get("scene_id") == "scene-001"
+        assert complete_events[0].metadata.get("status") == "COMPLETE"
+        assert complete_events[0].metadata.get("prompt") == "A cinematic sunrise over mountains"
+        assert complete_events[0].metadata.get("output_path") is not None
+
+        generating_events = [
+            e for e in bus.events
+            if e.event_type == EventType.SCENE_PROGRESS
+            and e.metadata.get("status") == "GENERATING"
+        ]
+        assert generating_events
+        assert generating_events[0].metadata.get("scene_id") == "scene-001"
+        assert generating_events[0].metadata.get("phase") == VideoPhase.WORKFLOW_CREATION.value
+
+    def test_strict_verification_rejects_wrong_parameters(self) -> None:
+        """With strict verification, a downloaded video that does not match
+        the requested parameters must fail the scene — the wrong-size file
+        is never accepted."""
+        output_dir = Path(tempfile.mkdtemp())
+        client = _happy_path_transport()
+        provider = WanComfyUIProvider(client=client)
+        bus = _RecordingBus()
+        stage = VideoGenerationStage(
+            provider_factory=_TestFactory(provider),
+            event_bus=bus,
+            output_dir=str(output_dir),
+            poll_config=_poll_config(),
+            strict_verification=True,
+        )
+        result = stage.execute(_bootstrap_context(output_dir))
+
+        assert result.scenes[0].status == SceneStatus.FAILED
+        assert result.generated_videos == ()
+        failed_events = [
+            e for e in bus.events
+            if e.event_type == EventType.SCENE_PROGRESS
+            and e.metadata.get("phase") == VideoPhase.FAILED.value
+        ]
+        assert failed_events
+        assert "duration mismatch" in failed_events[0].message
 
     def test_rate_limit_failure_marks_scene_failed_no_crash(self) -> None:
         output_dir = Path(tempfile.mkdtemp())
 
         async def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if request.method == "GET" and url.endswith("/system_stats"):
+                return httpx.Response(200, json={"system": {}})
             return httpx.Response(
                 429, json={"error": "rate_limit_exceeded"},
             )
@@ -246,6 +331,9 @@ class TestEndToEndWanGeneration:
         output_dir = Path(tempfile.mkdtemp())
 
         async def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if request.method == "GET" and url.endswith("/system_stats"):
+                return httpx.Response(200, json={"system": {}})
             return httpx.Response(
                 400,
                 json={"error": {"message": "prompt violates content policy", "type": "moderation"}},
@@ -278,6 +366,8 @@ class TestEndToEndWanGeneration:
 
         async def handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
+            if request.method == "GET" and url.endswith("/system_stats"):
+                return httpx.Response(200, json={"system": {}})
             if request.method == "GET" and f"/history/{_PROMPT_ID}" in url:
                 return httpx.Response(200, json={})
             if request.method == "GET" and "/queue" in url:
@@ -308,6 +398,95 @@ class TestEndToEndWanGeneration:
         assert failed_events
         assert failed_events[0].metadata["error_type"] == "ProviderJobTimeoutError"
         assert failed_events[0].metadata["retryable"] is True
+
+    def test_solid_color_output_marks_scene_failed(self) -> None:
+        """A downloaded video that is a solid color must fail verification —
+        it is not a real generated scene."""
+        output_dir = Path(tempfile.mkdtemp())
+        history_calls = {"n": 0}
+        completed_record = {
+            _PROMPT_ID: {
+                "outputs": {
+                    "8": {
+                        "class_type": "VideoCombine",
+                        "images": [
+                            {"filename": "result.mp4", "subfolder": "", "type": "output"},
+                        ],
+                    },
+                },
+                "status": {"completed": True},
+            },
+        }
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if request.method == "GET" and url.endswith("/system_stats"):
+                return httpx.Response(200, json={"system": {}})
+            if request.method == "POST" and url.endswith("/prompt"):
+                return httpx.Response(200, json={"prompt_id": _PROMPT_ID})
+            if request.method == "GET" and f"/history/{_PROMPT_ID}" in url:
+                history_calls["n"] += 1
+                if history_calls["n"] >= 3:
+                    return httpx.Response(200, json=completed_record)
+                return httpx.Response(200, json={})
+            if request.method == "GET" and "/queue" in url:
+                return httpx.Response(
+                    200, json={"queue_running": [], "queue_pending": []},
+                )
+            if request.method == "GET" and "/view" in url:
+                return httpx.Response(200, content=_SOLID_MP4)
+            return httpx.Response(404, json={"error": f"no route for {request.method} {url}"})
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        provider = WanComfyUIProvider(client=client)
+        bus = _RecordingBus()
+        stage = VideoGenerationStage(
+            provider_factory=_TestFactory(provider),
+            event_bus=bus,
+            output_dir=str(output_dir),
+            poll_config=_poll_config(),
+        )
+        result = stage.execute(_bootstrap_context(output_dir))
+
+        assert result.scenes[0].status == SceneStatus.FAILED
+        assert result.generated_videos == ()
+        failed_events = [
+            e for e in bus.events
+            if e.event_type == EventType.SCENE_PROGRESS
+            and e.metadata.get("phase") == VideoPhase.FAILED.value
+        ]
+        assert failed_events
+        assert failed_events[0].metadata["error_type"] == "ProviderGenerationError"
+        assert "solid color" in failed_events[0].message
+
+    def test_comfyui_unreachable_fails_clearly(self) -> None:
+        """A down ComfyUI server must fail the scene with a clear typed error —
+        never fall back to a fake video."""
+        output_dir = Path(tempfile.mkdtemp())
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("connection refused")
+
+        client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        provider = WanComfyUIProvider(client=client)
+        bus = _RecordingBus()
+        stage = VideoGenerationStage(
+            provider_factory=_TestFactory(provider),
+            event_bus=bus,
+            output_dir=str(output_dir),
+            poll_config=_poll_config(),
+        )
+        result = stage.execute(_bootstrap_context(output_dir))
+
+        assert result.scenes[0].status == SceneStatus.FAILED
+        assert result.generated_videos == ()
+        failed_events = [
+            e for e in bus.events
+            if e.event_type == EventType.SCENE_PROGRESS
+            and e.metadata.get("phase") == VideoPhase.FAILED.value
+        ]
+        assert failed_events
+        assert "unreachable" in failed_events[0].message.lower()
 
 
 class TestHealthCheck:

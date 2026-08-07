@@ -168,7 +168,12 @@ class TestAssetCollectionStage:
 
 
 class TestVideoGenerationStage:
-    def test_execute_placeholder(self, sample_plan: ProductionPlan) -> None:
+    def test_no_provider_factory_fails_scene_loudly(
+        self, sample_plan: ProductionPlan,
+    ) -> None:
+        """Production must never silently fall back to a placeholder video
+        when no provider is configured. The scene must be marked FAILED
+        with no output_path so downstream stages can refuse to compile."""
         stage = VideoGenerationStage(ffmpeg_path="ffmpeg")
         ctx = _bootstrap()
         scenes = (
@@ -184,8 +189,8 @@ class TestVideoGenerationStage:
             scenes=scenes,
         )
         result = stage.execute(ctx)
-        assert all(s.status == SceneStatus.COMPLETE for s in result.scenes)
-        assert all(s.output_path is not None for s in result.scenes)
+        assert all(s.status == SceneStatus.FAILED for s in result.scenes)
+        assert all(s.output_path is None for s in result.scenes)
 
     def test_execute_without_scenes(self) -> None:
         stage = VideoGenerationStage()
@@ -194,7 +199,10 @@ class TestVideoGenerationStage:
             stage.execute(ctx)
 
     def test_execute_with_stub_provider(self, sample_plan: ProductionPlan) -> None:
-        factory = ProviderFactory(config=GlobalConfig(video_default_provider="stub"))
+        factory = ProviderFactory(
+            config=GlobalConfig(video_default_provider="stub"),
+            allow_test_providers=True,
+        )
         stage = VideoGenerationStage(
             provider_factory=factory, ffmpeg_path="ffmpeg",
             poll_config={"initial_interval": 0.1, "max_timeout": 5.0},
@@ -215,8 +223,13 @@ class TestVideoGenerationStage:
         result = stage.execute(ctx)
         assert all(s.status == SceneStatus.COMPLETE for s in result.scenes)
         assert all(s.output_path is not None for s in result.scenes)
+        assert all(Path(s.output_path).exists() for s in result.scenes)
 
-    def test_execute_fallback_to_placeholder(self, sample_plan: ProductionPlan) -> None:
+    def test_execute_provider_error_marks_scene_failed_no_fake_video(
+        self, sample_plan: ProductionPlan,
+    ) -> None:
+        """A misconfigured provider must fail the scene — never fall back
+        to a fake/placeholder video."""
         factory = ProviderFactory(config=GlobalConfig(video_default_provider="nonexistent"))
         stage = VideoGenerationStage(provider_factory=factory, ffmpeg_path="ffmpeg")
         ctx = _bootstrap()
@@ -233,8 +246,9 @@ class TestVideoGenerationStage:
             scenes=scenes,
         )
         result = stage.execute(ctx)
-        assert all(s.status == SceneStatus.COMPLETE for s in result.scenes)
-        assert all(s.output_path is not None for s in result.scenes)
+        assert all(s.status == SceneStatus.FAILED for s in result.scenes)
+        assert all(s.output_path is None for s in result.scenes)
+        assert result.generated_videos == ()
 
 
 class TestSubtitleStage:
@@ -791,6 +805,8 @@ class TestSoundEffectsStage:
 
 class TestMovieCompilerStage:
     def test_execute_without_scene_videos(self, sample_plan: ProductionPlan) -> None:
+        """MovieCompiler must FAIL (not fabricate a stub) when the only
+        referenced scene video does not actually exist on disk."""
         stage = MovieCompilerStage(ffmpeg_path="ffmpeg")
         ctx = _bootstrap()
         scenes = (
@@ -806,9 +822,67 @@ class TestMovieCompilerStage:
             plan=sample_plan,
             scenes=scenes,
         )
+        with pytest.raises(StageExecutionError):
+            stage.execute(ctx)
+
+    def test_execute_with_all_scenes_failed_raises(self, sample_plan: ProductionPlan) -> None:
+        """MovieCompiler must not fabricate a fake video when no scene compiled."""
+        stage = MovieCompilerStage(ffmpeg_path="ffmpeg")
+        ctx = _bootstrap()
+        scenes = (
+            SceneContract(scene_id="s001", job_id=ctx.execution_id, prompt="Test scene",
+                          estimated_duration_seconds=3, status=SceneStatus.FAILED),
+        )
+        ctx = PipelineContext(
+            execution_id=ctx.execution_id,
+            workspace_dir=ctx.workspace_dir,
+            started_at=ctx.started_at,
+            original_prompt=ctx.original_prompt,
+            plan=sample_plan,
+            scenes=scenes,
+        )
+        with pytest.raises(StageExecutionError):
+            stage.execute(ctx)
+
+    def test_compile_with_audio_produces_playable_output(
+        self, sample_plan: ProductionPlan, tmp_path: Path,
+    ) -> None:
+        import subprocess
+
+        from app.pipeline.pipeline import write_silent_mp3
+
+        scene_path = tmp_path / "scene_000.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y",
+             "-f", "lavfi", "-i", "color=c=teal:s=640x360:d=2",
+             "-c:v", "libx264", "-preset", "ultrafast",
+             "-pix_fmt", "yuv420p", str(scene_path)],
+            capture_output=True, text=True, timeout=30,
+            check=True,
+        )
+        voiceover_path = write_silent_mp3(tmp_path / "voice.mp3")
+
+        stage = MovieCompilerStage(ffmpeg_path="ffmpeg")
+        ctx = _bootstrap()
+        scenes = (
+            SceneContract(scene_id="s001", job_id=ctx.execution_id, prompt="Test scene",
+                          estimated_duration_seconds=3, status=SceneStatus.COMPLETE,
+                          output_path=str(scene_path)),
+        )
+        ctx = PipelineContext(
+            execution_id=ctx.execution_id,
+            workspace_dir=ctx.workspace_dir,
+            started_at=ctx.started_at,
+            original_prompt=ctx.original_prompt,
+            plan=sample_plan,
+            scenes=scenes,
+            asset_manifest=AssetManifest(voiceover_path=voiceover_path),
+        )
         result = stage.execute(ctx)
         assert result.video_manifest is not None
-        assert result.video_manifest.output_path is not None
+        output = Path(result.video_manifest.output_path)
+        assert output.exists()
+        assert output.stat().st_size > 0
 
     def test_scene_ids_unique_within_job(self) -> None:
         """Every scene_id in a job is distinct."""
@@ -830,3 +904,123 @@ class TestMovieCompilerStage:
         result = stage.execute(ctx)
         ids = [s.scene_id for s in result.scenes]
         assert len(ids) == len(set(ids)), "scene_ids must be unique"
+
+
+def _render_small_mp4(tmp_path: Path, name: str, source: str) -> Path:
+    import subprocess
+    out = tmp_path / name
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i", source,
+         "-c:v", "libx264", "-preset", "ultrafast",
+         "-pix_fmt", "yuv420p", str(out)],
+        capture_output=True, text=True, timeout=30, check=True,
+    )
+    return out
+
+
+class TestVerifyGeneratedVideo:
+    def test_moving_video_passes(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        video = _render_small_mp4(tmp_path, "moving.mp4", "testsrc2=s=320x180:d=1:r=8")
+        result = verify_generated_video(video)
+        assert result["width"] == 320
+        assert result["height"] == 180
+        assert result["duration"] > 0
+        assert result["file_size_bytes"] > 0
+
+    def test_solid_color_video_rejected(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        video = _render_small_mp4(tmp_path, "solid.mp4", "color=c=blue:s=320x180:d=1")
+        with pytest.raises(ValueError, match="solid color"):
+            verify_generated_video(video)
+
+    def test_missing_file_rejected(self) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        with pytest.raises(ValueError, match="missing"):
+            verify_generated_video("/tmp/does_not_exist_ytbot.mp4")
+
+    def test_empty_file_rejected(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        empty = tmp_path / "empty.mp4"
+        empty.write_bytes(b"")
+        with pytest.raises(ValueError, match="empty"):
+            verify_generated_video(empty)
+
+    def test_strict_match_passes(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        video = _render_small_mp4(tmp_path, "moving.mp4", "testsrc2=s=320x180:d=1:r=8")
+        result = verify_generated_video(
+            video,
+            expected_fps=8,
+            expected_duration_seconds=1,
+            expected_resolution=(320, 180),
+            expected_codec="h264",
+        )
+        assert result["fps"] == 8.0
+        assert result["codec"] == "h264"
+        assert "audio_codec" in result
+
+    def test_strict_fps_mismatch_rejected(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        video = _render_small_mp4(tmp_path, "moving.mp4", "testsrc2=s=320x180:d=1:r=8")
+        with pytest.raises(ValueError, match="fps mismatch"):
+            verify_generated_video(video, expected_fps=30)
+
+    def test_strict_duration_mismatch_rejected(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        video = _render_small_mp4(tmp_path, "moving.mp4", "testsrc2=s=320x180:d=1:r=8")
+        with pytest.raises(ValueError, match="duration mismatch"):
+            verify_generated_video(video, expected_duration_seconds=5)
+
+    def test_strict_resolution_mismatch_rejected(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        video = _render_small_mp4(tmp_path, "moving.mp4", "testsrc2=s=320x180:d=1:r=8")
+        with pytest.raises(ValueError, match="resolution mismatch"):
+            verify_generated_video(video, expected_resolution=(640, 360))
+
+    def test_strict_codec_mismatch_rejected(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        video = _render_small_mp4(tmp_path, "moving.mp4", "testsrc2=s=320x180:d=1:r=8")
+        with pytest.raises(ValueError, match="codec mismatch"):
+            verify_generated_video(video, expected_codec="vp9")
+
+    def test_require_audio_rejects_silent_video(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        video = _render_small_mp4(tmp_path, "moving.mp4", "testsrc2=s=320x180:d=1:r=8")
+        with pytest.raises(ValueError, match="no audio stream"):
+            verify_generated_video(video, require_audio=True)
+
+    def test_audio_stream_detected_and_validated(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import verify_generated_video
+        video = _render_with_audio(tmp_path, "with_audio.mp4")
+        result = verify_generated_video(video, require_audio=True)
+        assert result["audio_codec"] is not None
+
+    def test_real_generation_verifier_component(self, tmp_path: Path) -> None:
+        from app.pipeline.pipeline import RealGenerationVerifier
+        video = _render_small_mp4(tmp_path, "moving.mp4", "testsrc2=s=320x180:d=1:r=8")
+        report = RealGenerationVerifier().verify(
+            video,
+            expected_fps=8,
+            expected_duration_seconds=1,
+            expected_resolution=(320, 180),
+        )
+        assert report["width"] == 320
+        assert report["codec"] == "h264"
+
+
+def _render_with_audio(tmp_path: Path, name: str) -> Path:
+    import subprocess
+    out = tmp_path / name
+    subprocess.run(
+        ["ffmpeg", "-y", "-v", "error",
+         "-f", "lavfi", "-i", "testsrc2=s=320x180:d=1:r=8",
+         "-f", "lavfi", "-i", "anullsrc=r=8000:cl=mono",
+         "-shortest",
+         "-c:v", "libx264", "-preset", "ultrafast",
+         "-c:a", "aac",
+         "-pix_fmt", "yuv420p", str(out)],
+        capture_output=True, text=True, timeout=30, check=True,
+    )
+    return out

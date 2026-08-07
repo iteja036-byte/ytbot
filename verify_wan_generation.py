@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import json
 import socket
+import subprocess
 import tempfile
 import threading
 import time
@@ -33,7 +34,35 @@ from app.pipeline.domain_models import SceneContract, SceneStatus, VideoPhase
 from app.providers.config import VideoProviderConfig
 from app.providers.wan_comfyui_provider import WanComfyUIProvider
 
-_VIDEO_BYTES = b"\x00\x00\x00\x1cftypmp42 mock-wan-mp4"
+
+def _render_mp4_bytes(source: str) -> bytes:
+    import os
+    import tempfile
+
+    fd, tmp = tempfile.mkstemp(suffix=".mp4")
+    os.close(fd)
+    try:
+        proc = subprocess.run(
+            ["ffmpeg", "-v", "error", "-y",
+             "-f", "lavfi", "-i", source,
+             "-c:v", "libx264", "-preset", "ultrafast",
+             tmp],
+            capture_output=True, timeout=60,
+        )
+        if proc.returncode != 0 or not os.path.exists(tmp):
+            raise RuntimeError(
+                f"ffmpeg failed to render {source}: "
+                f"{proc.stderr.decode(errors='replace')[:300]}"
+            )
+        return Path(tmp).read_bytes()
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+
+
+_VIDEO_BYTES = _render_mp4_bytes("testsrc2=s=320x180:d=1:r=8")
 _PROMPT_ID = "verification-wan-001"
 
 

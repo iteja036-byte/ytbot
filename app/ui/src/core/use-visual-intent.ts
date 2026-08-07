@@ -191,8 +191,8 @@ function computeAnimationIntent(
  *   const manifest = computeVisualManifest(currentPresence);
  *   // → { color, particles, animationIntent, terminalText }
  */
-export function computeVisualManifest(presence: PresenceData | null): VisualManifest {
-  if (presence === null) {
+export function computeVisualManifest(presence: PresenceData | null | undefined): VisualManifest {
+  if (presence == null) {
     return {
       color:        { ...NEUTRAL_BASE, blinkHz: 0 },
       particles:    { count: 0, velocity: 0, size: 0 },

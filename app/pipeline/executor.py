@@ -368,6 +368,17 @@ class PipelineExecutor:
         if self.is_cancelled:
             raise CancellationError("Executor was cancelled before execution started")
 
+        for stage in self._pipeline.stages:
+            inject = getattr(stage, "set_event_bus", None)
+            if callable(inject):
+                try:
+                    inject(self._event_bus)
+                except Exception:
+                    self._log.exception(
+                        "executor.inject_bus_failed stage=%s",
+                        getattr(stage, "name", "?"),
+                    )
+
         started_at = datetime.now(timezone.utc).isoformat()
         t0 = time.perf_counter()
         self._log.info(

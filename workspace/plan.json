@@ -1,63 +1,67 @@
 {
   "schema_version": "1.0.0",
-  "plan_id": "plan_20260729T133312_685113",
-  "created_at": "2026-07-29T13:33:12.685133+00:00",
-  "source_prompt": "hello world topic",
-  "topic": "A simple introduction to the world of technology and innovation.",
-  "objective": "Educate and engage a young audience with a broad interest in technology and innovation.",
-  "target_audience": "Young adults aged 18-30 with a general interest in technology and innovation.",
-  "platform": "youtube_shorts",
+  "plan_id": "plan_20260805T092119_702925",
+  "created_at": "2026-08-05T09:21:19.702938+00:00",
+  "source_prompt": "A cinematic sunrise over mountains",
+  "topic": "A breathtaking cinematic sunrise over majestic mountains, showcasing the beauty of nature.",
+  "objective": "Create a visually stunning and awe-inspiring video that captures the essence of a sunrise over mountains.",
+  "target_audience": "Outdoor enthusiasts, nature lovers, and adventure seekers.",
+  "platform": "youtube_long",
   "language": "en",
-  "duration_sec": 120,
-  "content_style": "educational",
-  "emotional_tone": "inspirational",
+  "duration_sec": 420,
+  "content_style": "inspirational",
+  "emotional_tone": "calm",
   "hook": {
-    "technique": "question",
-    "opening_line": "What happens when technology meets innovation?",
-    "visual_hook": "A split-screen image of a smartphone and a futuristic cityscape"
+    "technique": "visual gag",
+    "opening_line": "As the world awakens, a new day unfolds over the majestic mountains.",
+    "visual_hook": "A sweeping aerial shot of a mountain range at dawn, with the sun peeking above the horizon."
   },
   "storytelling": {
     "framework": "3-act",
     "act_breakdown": [
-      "Introduction to the world of technology and innovation",
-      "Exploring the implications of technology on society",
-      "Conclusion and call to action"
+      "Act 1: Introduction to the majesty of mountains",
+      "Act 2: The sunrise phenomenon and its beauty",
+      "Act 3: Reflection and inspiration"
     ],
-    "climax_moment": "The intersection of technology and innovation",
-    "payoff": "A brighter future through technological innovation"
+    "climax_moment": "The moment the sun rises above the mountains, casting a golden glow.",
+    "payoff": "A sense of wonder and awe at the beauty of nature."
   },
   "cta": {
     "primary_cta": "subscribe",
     "placement": "end-card",
-    "wording": "Subscribe to our channel for more educational content on technology and innovation!",
-    "secondary_cta": "visit site"
+    "wording": "Subscribe for more breathtaking outdoor adventures and nature documentaries."
   },
-  "visual_style": "talking-head",
-  "editing_style": "fast-cut",
+  "visual_style": "cinematic",
+  "editing_style": "documentary",
   "pacing": "moderate",
   "search_keywords": [
-    "technology",
-    "innovation",
-    "education",
-    "youth",
-    "future",
-    "society",
-    "impact"
+    "sunrise over mountains",
+    "nature documentary",
+    "outdoor adventure",
+    "mountain scenery",
+    "dawn landscape",
+    "golden hour",
+    "inspirational video",
+    "breathtaking scenery",
+    "nature photography"
   ],
   "hashtags": [
-    "techinnovation",
-    "educateyouth",
-    "futureproof",
-    "impactful",
-    "societalchange",
-    "technologicaladvancements"
+    "sunriseovermountains",
+    "naturedocumentary",
+    "outdooradventure",
+    "mountainscenery",
+    "dawnlandscape",
+    "goldenhour",
+    "inspirationalvideo",
+    "breathtakingscenery",
+    "naturephotography"
   ],
-  "music_style": "upbeat electronic",
-  "thumbnail_concept": "A split-screen image of a smartphone and a futuristic cityscape with a bold, blue background",
+  "music_style": "cinematic orchestral",
+  "thumbnail_concept": "A majestic mountain peak at dawn, with the sun rising above the horizon, casting a golden glow.",
   "success_metrics": {
     "target_retention_pct": 80.0,
-    "target_ctr_pct": 15.0,
-    "target_watch_time_sec": 600.0,
+    "target_ctr_pct": 5.0,
+    "target_watch_time_sec": 300.0,
     "primary_kpi": "retention",
     "secondary_kpis": [
       "ctr",
@@ -66,55 +70,31 @@
   },
   "downstream": {
     "script": {
-      "language": "en",
-      "format": "youtube_shorts",
-      "tone": "inspirational",
-      "style": "fast-cut"
+      "script_type": "dialog",
+      "script_content": "A script with a narrator describing the beauty of the sunrise over mountains."
     },
     "storyboard": {
-      "format": "youtube_shorts",
-      "frame_rate": 24,
-      "resolution": "1080p"
+      "board_type": "sequence",
+      "board_content": "A storyboard with key frames and shot descriptions for the sunrise sequence."
     },
     "asset_finder": {
-      "keywords": [
-        "smartphone",
-        "futuristic cityscape",
-        "blue background"
-      ],
-      "image_search": true,
-      "video_search": true
+      "asset_type": "image",
+      "asset_content": "A list of high-quality images of sunrises over mountains for use in the video."
     },
     "editor": {
-      "format": "youtube_shorts",
-      "frame_rate": 24,
-      "resolution": "1080p"
+      "editor_type": "video",
+      "editor_content": "Instructions for editing the video to create a cinematic and inspiring experience."
     },
     "reviewer": {
-      "tone": "inspirational",
-      "style": "fast-cut"
+      "reviewer_type": "visual",
+      "reviewer_content": "Feedback on the visual style and aesthetic of the video."
     },
     "research": {
-      "topics": [
-        "technology",
-        "innovation",
-        "education",
-        "youth",
-        "future",
-        "society",
-        "impact"
-      ],
-      "keywords": [
-        "techinnovation",
-        "educateyouth",
-        "futureproof",
-        "impactful",
-        "societalchange",
-        "technologicaladvancements"
-      ]
+      "research_type": "location",
+      "research_content": "Research on the best locations for capturing the sunrise over mountains."
     }
   },
   "provider": "default",
   "model": "default",
-  "generation_ms": 7992
+  "generation_ms": 32802
 }

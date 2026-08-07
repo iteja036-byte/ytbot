@@ -280,6 +280,10 @@ def _run_legacy_orchestrator(
     Retained for backwards compatibility and historical CLI smoke-tests.
     Not invoked by any FastAPI handler in this module.
     """
+    _LOG.warning(
+        "DEPRECATED: legacy subprocess orchestrator invoked — "
+        "use /api/generate which runs the typed modular pipeline"
+    )
     cwd = str(REPO_ROOT)
     os.makedirs(os.path.join(cwd, "output"), exist_ok=True)
 
