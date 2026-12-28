@@ -1,0 +1,16 @@
+node_modules
+.git
+.claude
+.env
+.env.*
+config/
+*.pem
+*.key
+*.zip
+data/
+logs/
+temp/
+uploads/
+reports/growth/
+coverage/
+*.log
